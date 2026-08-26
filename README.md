@@ -2,11 +2,6 @@
 
 > Most RAG demos stop at `embeddings → top-k → LLM` and prove nothing. This one measures itself: **hybrid retrieval** (dense + sparse + RRF + rerank), **verified citations** (attribution **1.000**, 55/55 grounded), and an eval harness with paired bootstrap CI95 that refuses to call noise a win. It runs in private mode over any local document set — the public numbers reproduce from the committed sample corpus.
 
-[![CI](https://github.com/SHARANcanCODE/RAG-Based-Domain-Intelligence-System/actions/workflows/ci.yml/badge.svg)](https://github.com/SHARANcanCODE/RAG-Based-Domain-Intelligence-System/actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](#)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Status](https://img.shields.io/badge/status-complete-brightgreen)](#roadmap)
-
 ## Results at a glance
 
 | | Measured | The honest fine print |
@@ -38,25 +33,6 @@ verbatim-quotable, and freely redistributable. The same pipeline runs locally ov
 private documents (`data/corpus/`, never committed; see
 [`data/README.md`](data/README.md)), so domain questions get answered with citations
 you can verify instead of trusting an LLM's memory.
-
-## Quickstart
-
-```bash
-git clone https://github.com/SHARANcanCODE/RAG-Based-Domain-Intelligence-System && cd RAG-Based-Domain-Intelligence-System
-make install                        # pip install -e ".[dev]" + pre-commit hooks
-make test                           # 370 tests — fully offline: no API key, no GPU, no network
-
-# Reproduce the published retrieval table (downloads 2 small local models; still no API key):
-QDRANT_PATH=./storage/qdrant make eval
-
-# Serve the API over the shipped demo corpus:
-cp .env.example .env                # set ANTHROPIC_API_KEY (needed for /query generation only)
-make up                             # start Qdrant via Docker Compose (or keep QDRANT_PATH for embedded mode)
-CORPUS_DIR=data/sample make ingest  # index the public demo corpus (point CORPUS_DIR at your own docs later)
-make serve                          # http://localhost:8000/docs — POST /query, SSE /query/stream
-```
-
-`make eval-attribution`, `make eval-ragas` and `make eval-corrective` reproduce the LLM-backed metrics; they need `ANTHROPIC_API_KEY` and are deliberately kept out of `make eval` so the core table stays key-free. (And if your corpus dir ever points at the eval corpus, the harness refuses to run — the anti-leakage guard raises instead of silently inflating the numbers.)
 
 ## Evaluation results
 
@@ -178,33 +154,6 @@ On this easy corpus (12-doc, single-fact queries, top-5 already grounded), the c
 - Reproducible via: `make eval-corrective` (requires `ANTHROPIC_API_KEY`; not part of `make eval`)
 - Committed report: [`docs/reports/corrective_results.json`](docs/reports/corrective_results.json)
 
-### Reproducibility
-
-**Provenance:**
-- Embedder: BAAI/bge-small-en-v1.5 (SentenceTransformer)
-- Reranker: BAAI/bge-reranker-base (cross-encoder)
-- Corpus: data/sample (12 documents, 39 chunks)
-- Golden set: 50 labeled queries (lexical + semantic)
-- git commit: 74eeccd (re-measured at this SHA; all metrics reproduced bit-identical
-  to the original 50-query run)
-- corpus SHA-256: beb2701a
-- Bootstrap: seed=12345, B=10000, paired percentile CI95
-- numpy: 2.1.3
-- Committed report: [`docs/reports/eval_results.json`](docs/reports/eval_results.json) (+ index provenance: [`docs/reports/meta.json`](docs/reports/meta.json))
-
-To reproduce these numbers:
-```bash
-make eval
-```
-or
-```bash
-python -m rag.eval.harness
-```
-
-The harness builds an evaluation-scoped index (never touches production), runs the four retrieval configurations, computes metrics, applies paired bootstrap, and outputs a reproducible JSON artifact + this table.
-
----
-
 ## Architecture
 
 ```mermaid
@@ -253,38 +202,4 @@ An optional **self-corrective RAG** layer ([ADR-0007](docs/decisions/ADR-0007-se
 | Evaluation | custom retrieval-metrics harness (recall@k · nDCG@k · MRR + paired bootstrap CI95) + RAGAS-style faithfulness/answer-relevancy reimplemented over the Anthropic SDK |
 | Infra | Docker Compose, GitHub Actions CI |
 
-## Roadmap
 
-- [x] Ingestion + 3 chunking strategies (fixed / recursive / semantic)
-- [x] Indexing (dense + sparse) with reproducible `meta.json`
-- [x] Retrieval: dense, sparse, RRF fusion (k=60), cross-encoder rerank
-- [x] Generation with enforced, structured citations
-- [x] Citation verification (lexical + LLM-judge)
-- [x] **Evaluation harness** (increment 2) — retrieval metrics (recall@k · nDCG@k · MRR) + paired bootstrap CI95, 4-config comparison table, anti-leakage guards, reproducible via `make eval`
-- [x] FastAPI service with streaming + observability
-- [x] Docker Compose + GitHub Actions CI (ruff · black · mypy · pytest) + tests
-- [x] _(increment 3a)_ **attribution_rate aggregation** over the golden set (`make eval-attribution`) — measured micro (pooled) headline + macro + abstention split, on the hybrid+rerank answering config; published in [`README.md § Attribution rate (measured)`](#attribution-rate-measured)
-- [x] _(increment 3b)_ **RAGAS-style generation metrics** (faithfulness + answer-relevancy; reimplemented over the Anthropic SDK) — `make eval-ragas` entry point, offline-fake-tested, **measured & published** (faithfulness micro=0.981, answer-relevancy macro=0.828, n=50; see [§ Generation quality](#generation-quality--ragas-style-measured))
-- [x] _(increment 4)_ **Self-corrective RAG** (LangGraph `StateGraph` over the existing pipeline; opt-in via `agentic_enabled=False`; two bounded feedback loops: grade+rewrite retrieval, verify+regenerate generation; provably terminates via recursion limit; offline-testable with deterministic fakes)
-- [x] _(increment 5)_ **Corrective-vs-baseline eval** (`make eval-corrective`, ADR-0008) — paired A/B over one hermetic index, pre-registered primary metric (retry-loop activation), **measured & published** (activation 0/50 on this corpus, +1 LLM call/query for no gain; see [§ Corrective RAG vs. baseline](#corrective-rag-vs-baseline-measured))
-
-## Development
-
-This repository is developed with a multi-agent orchestration setup (see [`.claude/`](.claude) and [`CLAUDE.md`](CLAUDE.md)) — specialized agents handle architecture, implementation, adversarial review, and documentation.
-
-## Design principle
-
-One rule runs through every part of this repo — *measured, never declared; every
-published number reproducible from a harness*. If a metric cannot be regenerated from
-`make eval` (or one of the LLM-backed eval targets) against a pinned corpus SHA and git
-SHA, it does not get published.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
-
-## Attribution
-
-This project is derived from the MIT-licensed
-[`hybrid-rag-pipeline`](https://github.com/AnbriSamir/hybrid-rag-pipeline) by Samir Anbri.
-The original copyright notice is retained in [LICENSE](LICENSE) as the MIT terms require.
